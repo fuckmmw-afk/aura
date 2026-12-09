@@ -1,5 +1,6 @@
 #import "AUModelManager.h"
 #import "AUCore.h"
+#import "AULite.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <UIKit/UIKit.h>
 
@@ -104,6 +105,7 @@ static BOOL AUAppInBackground(void);
     }
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(memoryWarning)
                                                name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(unloadAll) name:AUShedNotification object:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
         self->_idleTimer = [NSTimer scheduledTimerWithTimeInterval:15 target:self selector:@selector(unloadIdle) userInfo:nil repeats:YES];
         self->_idleTimer.tolerance = 5;
@@ -365,6 +367,10 @@ static BOOL AUAppInBackground(void) {
         return nil;
     }
     if (CACurrentMediaTime() < entry.failedUntil) return nil;
+    if (AUHoldBack()) {
+        AULog(@"model %@ not loaded: %@", modelID, AUMemoryTight() ? @"memory is short" : @"lite mode in the background");
+        return nil;
+    }
     CFTimeInterval started = CACurrentMediaTime();
     // LaMa: CPU (the Neural Engine compiles it for minutes); SAM's point and mask parts: CPU + GPU (the Neural Engine
     // cannot place their transposed convolution's shape) — but a backgrounded app (a locked phone moving to the next
@@ -421,7 +427,9 @@ static BOOL AUAppInBackground(void) {
     [_lock lock];
     NSMutableArray *dropped = [NSMutableArray array];
     for (AUModelEntry *entry in _entries.allValues) {
-        if (entry.loaded && now - entry.lastUse > entry.idle) {
+        // Lite mode: a model is let go 20 s after its last use (a model in memory is 100–300 MB).
+        NSTimeInterval idle = AULite() ? MIN(entry.idle, 20) : entry.idle;
+        if (entry.loaded && now - entry.lastUse > idle) {
             entry.loaded = nil;
             [dropped addObject:entry.modelID];
         }
@@ -431,6 +439,7 @@ static BOOL AUAppInBackground(void) {
 }
 
 - (void)unloadAll {
+    if (!_lock) return;
     [_lock lock];
     for (AUModelEntry *entry in _entries.allValues) entry.loaded = nil;
     [_lock unlock];

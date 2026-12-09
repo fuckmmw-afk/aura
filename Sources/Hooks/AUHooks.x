@@ -1,5 +1,6 @@
 // Aura's hooks: plain Objective-C runtime swaps (Logos's internal generator), no Substrate, so they work on a sideloaded
 // app. They are installed on the first main queue turn, when every injected dylib (Taurus's too) has loaded.
+#import "Core/AULite.h"
 #import "Core/AUCore.h"
 #import "Core/AUModelManager.h"
 #import "Core/AUTaurus.h"
@@ -206,6 +207,7 @@ static void initGlass(void) {
 
 static void startYandex(double started) {
     AUSystemStart();
+    AULiteStart();
     %init(YandexNowPlaying);
     %init(YandexVideo);
     %init(YandexNet);
@@ -253,6 +255,7 @@ static void start(void) {
         return;
     }
     AUSystemStart();
+    AULiteStart();
     AUTaurusFollowTrack();
     [AUPipeline.shared start];
     if (NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView")) {

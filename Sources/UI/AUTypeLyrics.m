@@ -1,3 +1,4 @@
+#import "Core/AULite.h"
 #import "AUTypeLyrics.h"
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
@@ -1360,7 +1361,8 @@ static void listenInBackground(void) {
     AUTTracker *tracker = AUTTracker.shared;
     CFTimeInterval now = CACurrentMediaTime();
     BOOL viewing = now - tracker.lastViewTick < 0.3;
-    BOOL wanted = set->on && set->ear && (set->learn || viewing);
+    // Lite mode in the background (or memory short): the ear rests.
+    BOOL wanted = set->on && set->ear && (set->learn || viewing) && (viewing || !AUHoldBack());
     if (!wanted || viewing) {
         if (!viewing) AUVoiceSetWanted(NO);
         return;
@@ -1683,6 +1685,10 @@ static BOOL writeLockClip(NSURL *file, AUTLockPlan *plan) {
     CGImageRef held = NULL;   // the background's last frame, for a still clip that runs out
     for (int32_t index = 0; index < frames && ok; index++) {
         @autoreleasepool {
+            if (index % 8 == 0 && AUHoldBack()) {
+                ok = NO;
+                break;
+            }
             double ms = plan.clipStart + index * step;
             stepTo(engine, plan, times, ms, 1 / fps);
             CMSampleBufferRef sample = output ? [output copyNextSampleBuffer] : NULL;
@@ -1846,7 +1852,8 @@ static void lockTick(void) {
     if (@available(iOS 26.0, *)) {
         NSInteger mode = AUInteger(AUKeyLockScreen, 0);
         NSString *key = AULockArtworkKey();
-        if (!AUEnabled(AUKeyTypeLock) || mode == 2 || !key || !AUTaurusCanSetExtras()) return releaseLock();
+        // Each line is a clip drawn and encoded on the CPU: too much for a phone in the lite mode (or short of memory).
+        if (!AUEnabled(AUKeyTypeLock) || AUHoldBack() || mode == 2 || !key || !AUTaurusCanSetExtras()) return releaseLock();
         NSString *(*playing)(void) = (NSString *(*)(void))taurus("SGKaraokePlayingTrack");
         NSArray *(*linesFor)(NSString *) = (NSArray *(*)(NSString *))taurus("SGKaraokeLinesForTrack");
         NSInteger (*position)(void) = (NSInteger (*)(void))taurus("SGKaraokePositionMs");
@@ -1949,7 +1956,7 @@ static void startLockLyrics(void) {}
 NSArray *AUTypeLockRows(void) {
     NSMutableArray *rows = [NSMutableArray array];
     AUTypeLyricsWriteOutSwitches();
-    SGModRow *on = AURowSwitch(@"Печатная машинка", @"Строка текста печатается поверх 3D-облёта или растянутой обложки: свой клип на каждую строку", AUKeyTypeLock);
+    SGModRow *on = AURowSwitch(@"Печатная машинка", @"Строка текста печатается поверх 3D-облёта или растянутой обложки: свой клип на каждую строку. В лёгком режиме не работает", AUKeyTypeLock);
     on.changed = ^(BOOL value) { AUSettingsChanged(); };
     addRow(rows, AURowSymbol(on, @"character.cursor.ibeam"));
     addSlider(rows, @"Размер текста", @"От размера в приложении", AUKeyTypeLockSize, 0.5, 1.5, 0.05, 1.0, @"×%.2f", 1, AUKeyTypeLock);

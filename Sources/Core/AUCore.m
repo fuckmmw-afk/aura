@@ -1,4 +1,5 @@
 #import "AUCore.h"
+#import "AULite.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <mach/mach.h>
 #import <os/lock.h>
@@ -159,8 +160,8 @@ void AUSystemStart(void) {
         dispatch_source_set_event_handler(timer, ^{
             if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             uint32_t frames = atomic_exchange(&sg_frames, 0);
-            AULog(@"telemetry: footprint %@ (peak %@), thermal %@, battery %.0f%%%@, parallax %.1f fps avg, low power %d",
-                  AUBytes(AUFootprint()), AUBytes(AUPeakFootprint()), AUThermalName(), UIDevice.currentDevice.batteryLevel * 100,
+            AULog(@"telemetry: footprint %@ (peak %@, %@ left), thermal %@, battery %.0f%%%@, parallax %.1f fps avg, low power %d",
+                  AUBytes(AUFootprint()), AUBytes(AUPeakFootprint()), AUBytes(AUAvailableMemory()), AUThermalName(), UIDevice.currentDevice.batteryLevel * 100,
                   UIDevice.currentDevice.batteryState == UIDeviceBatteryStateCharging ? @" charging" : @"", frames / 60.0,
                   NSProcessInfo.processInfo.lowPowerModeEnabled);
         });

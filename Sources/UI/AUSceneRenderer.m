@@ -1,6 +1,7 @@
 #import "AUSceneRenderer.h"
 #import <UIKit/UIKit.h>
 #import "Core/AUCore.h"
+#import "Core/AULite.h"
 #import "Features/AUImage.h"
 #import "Core/AUTune.h"
 #import "Features/AUScene3D.h"
@@ -256,7 +257,14 @@ enum { kGrid = 96 };
     _grid = [device newBufferWithBytes:grid.bytes length:grid.length options:MTLResourceStorageModeShared];
     _indices = [device newBufferWithBytes:indices.bytes length:indices.length options:MTLResourceStorageModeShared];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [AUSceneRenderer pipelines]; });
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(shed) name:AUShedNotification object:nil];
     return self;
+}
+
+// The frame-sized targets are made again at the next frame; nothing is drawn in the background anyway.
+- (void)shed {
+    _sceneTarget = nil;
+    _depthTarget = nil;
 }
 
 - (void)setPresentsWithTransaction:(BOOL)presents {

@@ -1,3 +1,4 @@
+#import "Core/AULite.h"
 #import "AULockScreen.h"
 #import "Core/AUCore.h"
 #import "Features/AUImage.h"
@@ -333,8 +334,15 @@ BOOL AULockClipWrite(NSURL *file, AUScene *scene, CGSize size, BOOL moving) {
     int32_t fps = clipFPS();
     int32_t frames = l.moving ? (int32_t)lround(AUTune(@"loop") * fps) : fps;
     BOOL ok = YES;
+    BOOL heldBack = NO;
     for (int32_t index = 0; index < frames && ok; index++) {
         @autoreleasepool {
+            // The flight is long work: dropped when Spotify goes to the background in the lite mode or memory runs short.
+            if (l.moving && index % 8 == 0 && AUHoldBack()) {
+                ok = NO;
+                heldBack = YES;
+                break;
+            }
             while (!video.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) [NSThread sleepForTimeInterval:0.002];
             CVPixelBufferRef buffer = NULL;
             ok = writer.status == AVAssetWriterStatusWriting && adaptor.pixelBufferPool
@@ -354,7 +362,7 @@ BOOL AULockClipWrite(NSURL *file, AUScene *scene, CGSize size, BOOL moving) {
     BOOL wasMoving = l.moving;
     freeLayers(&l);
     if (!ok) {
-        AULog(@"lock screen: clip not written: %@", writer.error.localizedDescription ?: @"?");
+        AULog(@"lock screen: clip not written: %@", heldBack ? @"held back (lite mode in the background or memory short)" : writer.error.localizedDescription ?: @"?");
         [writer cancelWriting];
         [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
         return NO;
@@ -522,10 +530,13 @@ static AULockMaterial *waitForMaterial(NSString *uri, BOOL moving, double patien
             BOOL ours = artwork && (!uri.length || [artwork.trackURI isEqualToString:uri]);
             NSString *playing = AUTaurusTrackURI();
             other = uri.length && playing.length && ![playing isEqualToString:uri];
-            if (ours && settled(artwork, moving)) {
+            // Lite mode in the background (or memory short): no flight is drawn; the cover still, the flight once
+            // Spotify is in front again.
+            BOOL hold = moving && AUHoldBack();
+            if (ours && settled(artwork, moving) && !hold) {
                 material = materialOf(artwork, moving);
                 done = material != nil;
-            } else if (ours && CACurrentMediaTime() > deadline) {
+            } else if (ours && (CACurrentMediaTime() > deadline || hold)) {
                 // The scene is still being made: the cover, still, at once; the flight comes with a second offer.
                 material = materialOf(artwork, NO);
                 material.partial = moving;
@@ -560,6 +571,7 @@ static AULockMaterial *waitForMaterial(NSString *uri, BOOL moving, double patien
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged) name:AUSettingsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trackChanged) name:AUArtworkDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trackChanged) name:AUVideoCoverDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trackChanged) name:AUResumeNotification object:nil];
     dispatch_async(dispatch_get_main_queue(), ^{ [self trackChanged]; });
     return self;
 }
@@ -655,6 +667,18 @@ static AULockMaterial *waitForMaterial(NSString *uri, BOOL moving, double patien
                         return;
                     }
                     BOOL ready = [NSFileManager.defaultManager fileExistsAtPath:file.path];
+                    if (!ready && material.moving && AUHoldBack()) {
+                        // No flight now: the cover still, and the flight offered again when Spotify is in front.
+                        NSURL *still = [file.URLByDeletingPathExtension URLByAppendingPathExtension:@"still.mp4"];
+                        BOOL made = [NSFileManager.defaultManager fileExistsAtPath:still.path] || AULockClipWrite(still, material.scene, size, NO);
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            AULockScreen *me = weakSelf;
+                            if (me) me->_partialFor = uri;
+                        });
+                        AULog(@"lock screen: still cover for %@ (the flight waits)", [uri substringFromIndex:uri.length > 8 ? uri.length - 8 : 0]);
+                        completion(made ? still : nil);
+                        return;
+                    }
                     if (!ready) {
                         ready = AULockClipWrite(file, material.scene, size, material.moving);
                         pruneClips();
@@ -669,7 +693,7 @@ static AULockMaterial *waitForMaterial(NSString *uri, BOOL moving, double patien
         NSString *uriNow = uri;
         dispatch_async(clipQueue(), ^{
             prepare();
-            if (file && ![NSFileManager.defaultManager fileExistsAtPath:file.path]) {
+            if (file && ![NSFileManager.defaultManager fileExistsAtPath:file.path] && !(material.moving && AUHoldBack())) {
                 AULockClipWrite(file, material.scene, size, material.moving);
                 pruneClips();
                 AULog(@"lock screen: clip for %@ made ahead", [uriNow substringFromIndex:uriNow.length > 8 ? uriNow.length - 8 : 0]);

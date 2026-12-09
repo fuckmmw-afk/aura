@@ -5,6 +5,7 @@
 #import "Core/AUModelManager.h"
 #import "Core/AUTune.h"
 #import "Core/AUTaurus.h"
+#import "Core/AULite.h"
 
 NSNotificationName const AUArtworkDidChangeNotification = @"AUArtworkDidChangeNotification";
 
@@ -29,6 +30,7 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
     NSString *_pendingKey, *_pendingURI;
     BOOL _pendingExact;
     BOOL _scheduled;
+    BOOL _heldBack;             // heavy stages were left for when Spotify is in front again
 }
 
 + (instancetype)shared {
@@ -59,6 +61,8 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(memoryWarning)
                                                name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trackChanged:) name:AUTrackDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(memoryWarning) name:AUShedNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resumed) name:AUResumeNotification object:nil];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ [self pruneTo:kCacheLimit]; });
     [self artworkChanged:nil];
 }
@@ -145,6 +149,14 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
     [_memory removeAllObjects];
 }
 
+// Back in front: what was held back in the background is made now.
+- (void)resumed {
+    if (!_heldBack) return;
+    _heldBack = NO;
+    AULog(@"pipeline: in front again, the held back work goes on");
+    [self settingsChanged];
+}
+
 - (void)post:(AUArtwork *)artwork {
     if (artwork != _current) return;
     [NSNotificationCenter.defaultCenter postNotificationName:AUArtworkDidChangeNotification object:artwork];
@@ -174,13 +186,20 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
     BOOL wantUpscale = AUEnabled(AUKeyUpscale), peopleOnly = AUFlag(AUKeyScenePeopleOnly), throttled = AUThrottled();
     BOOL lamaReady = [self sceneModelsReady];
     if (throttled) AULog(@"pipeline: hot (%@): the palette only", AUThermalName());
+    // Lite mode in the background, or memory short: the palette and the plain cover only; the rest when back in front.
+    if (AUHoldBack() && (wantDepth || wantUpscale)) {
+        if (!_heldBack) AULog(@"pipeline: %@: depth, scene and upscale wait", AUMemoryTight() ? @"memory is short" : @"lite mode in the background");
+        _heldBack = YES;
+        throttled = YES;
+        wantUpscale = NO;
+    }
     BOOL needPalette = wantTheme && !artwork.palette;
     BOOL needSource = !artwork.source || (wantUpscale && !throttled && !artwork.upscaleChecked) || (!wantUpscale && artwork.upscaled);
     BOOL needDepth = (wantDepth || wantScene) && !artwork.depth && !throttled;
     BOOL needScene = wantScene && !throttled
         && (!artwork.sceneChecked || artwork.scenePeopleOnly != peopleOnly || (artwork.scene && !artwork.scene.complete && lamaReady)
            || (artwork.scene && ![artwork.scene.tune isEqualToString:AUTuneSignature(AUTuneScene)]));
-    if (wantScene && !lamaReady) {
+    if (wantScene && !lamaReady && !throttled) {
         for (NSString *model in @[AUModelInpaint, AUModelSamEncoder, AUModelSamPrompt, AUModelSamDecoder]) [AUModelManager.shared ensure:model];
     }
     if (!needPalette && !needSource && !needDepth && !needScene) return;
@@ -195,6 +214,14 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
         }
         CGImageRelease(cgImage);
     });
+}
+
+// Spotify went to the background (lite) or memory got short while the stages ran: the rest waits.
+- (BOOL)holdBack {
+    if (!AUHoldBack()) return NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ self->_heldBack = YES; });
+    AULog(@"pipeline: stopped halfway (%@)", AUMemoryTight() ? @"memory is short" : @"lite mode in the background");
+    return YES;
 }
 
 - (BOOL)stale:(NSUInteger)generation {
@@ -272,7 +299,7 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
         NSString *path = [folder stringByAppendingPathComponent:@"depth.png"];
         depth = keep ? AUImageFromData([NSData dataWithContentsOfFile:path]) : NULL;
         if (!depth) {
-            if ([self stale:generation]) break;
+            if ([self stale:generation] || [self holdBack]) break;
             double started = AUNowMs();
             NSString *error = nil;
             depth = AUDepthMap(source, &error);
@@ -296,7 +323,7 @@ static const uint64_t kCacheLimit = 150ull * 1024 * 1024;
         AUScene *scene = keep ? [AUScene readFrom:sceneFolder] : nil;
         if (scene && !scene.complete && lamaReady) scene = nil;   // made while the models were still coming
         if (!scene) {
-            if ([self stale:generation]) {
+            if ([self stale:generation] || [self holdBack]) {
                 if (depth) CGImageRelease(depth);
                 break;
             }
