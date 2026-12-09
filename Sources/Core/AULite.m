@@ -16,7 +16,7 @@ BOOL AULowMemoryDevice(void) {
 }
 
 BOOL AULite(void) {
-    return AUFlag(AUKeyLite);
+    return AURA_LITE || AUFlag(AUKeyLite);
 }
 
 BOOL AUInBackground(void) {
@@ -64,8 +64,8 @@ void AULiteStart(void) {
     dispatch_once(&once, ^{
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         if (![defaults objectForKey:AUKeyLite]) [defaults setBool:AULowMemoryDevice() forKey:AUKeyLite];
-        AULog(@"memory: %@ RAM, %@ left to Spotify, lite mode %@", AUBytes(NSProcessInfo.processInfo.physicalMemory),
-              AUBytes(AUAvailableMemory()), AULite() ? @"on" : @"off");
+        AULog(@"memory: %@ RAM, %@ left to Spotify, lite mode %@%@", AUBytes(NSProcessInfo.processInfo.physicalMemory),
+              AUBytes(AUAvailableMemory()), AULite() ? @"on" : @"off", AURA_LITE ? @" (Aura Lite: always)" : @"");
 
         sBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;

@@ -41,6 +41,8 @@ jobs:
         run: |
           test -n "$AURA_MODELS_URL" || { echo "::error::AURA_MODELS_URL secret is not set"; exit 1; }
           gmake -j4 FINALPACKAGE=1 AURA_VERSION="1.9.2-${GITHUB_SHA::7}" AURA_MODELS_URL="$AURA_MODELS_URL"
+          mkdir -p out
+          cp .theos/obj/Aura.dylib out/Aura.dylib
 
       - name: Check the dylib
         run: |
@@ -48,6 +50,17 @@ jobs:
           ! otool -L .theos/obj/Aura.dylib | grep -qi substrate
           otool -l .theos/obj/Aura.dylib | grep -A2 LC_ID_DYLIB | grep -q /Library/MobileSubstrate/DynamicLibraries/Aura.dylib
           ls -la .theos/obj/Aura.dylib
+
+      # Aura Lite: the same code with the lite mode always on (for 4 GB phones), a dylib of its own.
+      - name: Build AuraLite.dylib
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          AURA_MODELS_URL: ${{ secrets.AURA_MODELS_URL }}
+        run: |
+          rm -rf .theos/obj
+          gmake -j4 FINALPACKAGE=1 AURA_LITE=1 AURA_VERSION="1.9.2-lite-${GITHUB_SHA::7}" AURA_MODELS_URL="$AURA_MODELS_URL"
+          cp .theos/obj/Aura.dylib out/AuraLite.dylib
+          ls -la out
 
       # coremltools ships its native parts (the model runner) only for released Pythons.
       - uses: actions/setup-python@v5
@@ -116,10 +129,8 @@ jobs:
           KEY: ${{ secrets.AURA_ARTIFACT_KEY }}
         run: |
           test -n "$KEY" || { echo "::error::AURA_ARTIFACT_KEY secret is not set"; exit 1; }
-          mkdir -p out
-          cp .theos/obj/Aura.dylib out/
-          shasum -a 256 out/Aura.dylib
-          tar -czf - -C out Aura.dylib | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:KEY -out aura.tar.gz.enc
+          shasum -a 256 out/Aura.dylib out/AuraLite.dylib
+          tar -czf - -C out Aura.dylib AuraLite.dylib | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:KEY -out aura.tar.gz.enc
 
       - uses: actions/upload-artifact@v4
         with:

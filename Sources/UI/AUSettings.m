@@ -189,9 +189,13 @@ UIViewController *AUSettingsPage(void) {
     ADD(stats, AURowStat([@"Память " stringByAppendingString:AUHostName()], ^NSString *{ return [NSString stringWithFormat:@"%@ (пик %@)", AUBytes(AUFootprint()), AUBytes(AUPeakFootprint())]; }));
     ADD(stats, AURowStat(@"Свободно до лимита iOS", ^NSString *{ return AUBytes(AUAvailableMemory()); }));
     ADD(stats, AURowStat(@"Температура", ^NSString *{ return AUThermalName(); }));
+    if (AURA_LITE) {
+        ADD(stats, AURowSymbol(AURowStat(@"Лёгкий режим", ^NSString *{ return @"всегда (Aura Lite)"; }), @"leaf.fill"));
+    } else {
     SGModRow *lite = AURowOption(@"Лёгкий режим", [NSString stringWithFormat:@"Для айфонов с 4 ГБ: пока %@ в фоне — ни моделей, ни 3D-облёта, ни машинки на экране блокировки (там обложка без движения), модели выгружаются; всё тяжёлое — когда приложение открыто. Сам включается на телефонах меньше 6 ГБ (здесь %.1f ГБ)", AUHostName(), NSProcessInfo.processInfo.physicalMemory / 1e9], AUKeyLite);
     lite.changed = ^(BOOL on) { AUSettingsChanged(); };
     ADD(stats, AURowSymbol(lite, @"leaf.fill"));
+    }
     SGModRow *thermal = AURowOption(@"Пауза при перегреве", @"При «горячем» телефоне оставлять только палитру", AUKeyThermalPause);
     thermal.changed = ^(BOOL on) {
         [NSNotificationCenter.defaultCenter postNotificationName:AUThrottleDidChangeNotification object:nil];

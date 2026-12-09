@@ -6,6 +6,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// Aura Lite (a build of its own, AURA_LITE=1, for the 4 GB phones): the lite mode always, with no switch.
+#ifndef AURA_LITE
+#define AURA_LITE 0
+#endif
+
 #define AUKeyLite @"aura.lite"   // written out at the first start: on for phones under 6 GB
 
 BOOL AULowMemoryDevice(void);   // under 6 GB of RAM
