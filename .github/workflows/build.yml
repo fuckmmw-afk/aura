@@ -60,6 +60,10 @@ jobs:
           rm -rf .theos/obj
           gmake -j4 FINALPACKAGE=1 AURA_LITE=1 AURA_VERSION="1.9.2-lite-${GITHUB_SHA::7}" AURA_MODELS_URL="$AURA_MODELS_URL"
           cp .theos/obj/Aura.dylib out/AuraLite.dylib
+          # Its own install name: with Aura.dylib's inside, Spotify signed with AuraLite.dylib quit at launch.
+          install_name_tool -id /Library/MobileSubstrate/DynamicLibraries/AuraLite.dylib out/AuraLite.dylib
+          codesign -f -s - out/AuraLite.dylib
+          otool -l out/AuraLite.dylib | grep -A2 LC_ID_DYLIB | grep -q /Library/MobileSubstrate/DynamicLibraries/AuraLite.dylib
           ls -la out
 
       # coremltools ships its native parts (the model runner) only for released Pythons.
